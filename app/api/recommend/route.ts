@@ -1,6 +1,8 @@
 import { ENHANCED_DEFAULTS, skillLevels, type EnhancedOptions, type IngredientCorrection, type RagTrace, type RecipeRequest, type RecommendationResponse, type StandardIngredients } from "../../../lib/recipe-types.ts";
 import { generateRecommendation, GenerationFormatError } from "../../../lib/generation.ts";
 import { buildRecipeQuery, retrieveRecipes, type RetrievalPhase } from "../../../lib/retrieval.ts";
+import { EmbeddingResponseError } from "../../../lib/embeddings.ts";
+import { OpenAIConfigurationError } from "../../../lib/rag/openai.ts";
 import { prepareEnhancedQuery, retrieveEnhanced } from "../../../lib/enhanced-retrieval.ts";
 import { ingredientMappings, mappedTerms } from "../../../lib/ingredients.ts";
 
@@ -22,7 +24,13 @@ function reportFailure(phase: RetrievalPhase | "generation", error: unknown) {
   const dbCode = phase === "database" && error && typeof error === "object" && "code" in error &&
     typeof error.code === "string" && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : undefined;
   const code = provider?.code && knownProviderCodes.has(provider.code) ? provider.code
-    : dbCode ?? (error instanceof GenerationFormatError ? "invalid_model_response" : "unclassified");
+    : dbCode ?? (
+      error instanceof OpenAIConfigurationError ? "openai_key_missing_or_malformed" :
+      error instanceof OpenAI.APIConnectionTimeoutError ? "openai_timeout" :
+      error instanceof OpenAI.APIConnectionError ? "openai_connection_failed" :
+      error instanceof EmbeddingResponseError ? "invalid_embedding_response" :
+      error instanceof GenerationFormatError ? "invalid_model_response" : "unclassified"
+    );
   console.warn(JSON.stringify({ event: "recommendation_failed", requestId, phase, code, status: provider?.status }));
   return { requestId, phase };
 }
