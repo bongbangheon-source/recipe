@@ -1,6 +1,6 @@
 import { ENHANCED_DEFAULTS, skillLevels, type EnhancedOptions, type IngredientCorrection, type RagTrace, type RecipeRequest, type RecommendationResponse, type StandardIngredients } from "../../../lib/recipe-types.ts";
 import { generateRecommendation, GenerationFormatError } from "../../../lib/generation.ts";
-import { buildRecipeQuery, retrieveRecipes } from "../../../lib/retrieval.ts";
+import { buildRecipeQuery, retrieveRecipes, type RetrievalPhase } from "../../../lib/retrieval.ts";
 import { prepareEnhancedQuery, retrieveEnhanced } from "../../../lib/enhanced-retrieval.ts";
 import { ingredientMappings, mappedTerms } from "../../../lib/ingredients.ts";
 
@@ -10,6 +10,22 @@ type RequestOptions = {
   semanticWeight?: unknown;
   corrections?: unknown;
 };
+
+const knownProviderCodes = new Set([
+  "invalid_api_key", "insufficient_quota", "model_not_found", "rate_limit_exceeded",
+  "project_spend_limit_exceeded", "organization_spend_limit_exceeded",
+]);
+
+function reportFailure(phase: RetrievalPhase | "generation", error: unknown) {
+  const requestId = crypto.randomUUID();
+  const provider = error instanceof OpenAI.APIError ? error : undefined;
+  const dbCode = phase === "database" && error && typeof error === "object" && "code" in error &&
+    typeof error.code === "string" && /^[0-9A-Z]{5}$/.test(error.code) ? error.code : undefined;
+  const code = provider?.code && knownProviderCodes.has(provider.code) ? provider.code
+    : dbCode ?? (error instanceof GenerationFormatError ? "invalid_model_response" : "unclassified");
+  console.warn(JSON.stringify({ event: "recommendation_failed", requestId, phase, code, status: provider?.status }));
+  return { requestId, phase };
+}
 
 function isCorrection(value: unknown): value is IngredientCorrection {
   if (!value || typeof value !== "object") return false;
@@ -71,12 +87,15 @@ export async function POST(request: Request) {
   }
   const reservation = reserveRequest("recommendation");
   if (reservation.response) return reservation.response;
+  const failureContext: { phase: RetrievalPhase | "generation" } = { phase: "database" };
+  const onPhase = (phase: RetrievalPhase) => { failureContext.phase = phase; };
   try {
     const topK = 5;
     const enhanced = standard
-      ? await retrieveEnhanced(prepareEnhancedQuery(recipeRequest, standard), options, topK)
+      ? await retrieveEnhanced(prepareEnhancedQuery(recipeRequest, standard), options, topK, { onPhase })
       : undefined;
-    const candidates = enhanced?.candidates ?? await retrieveRecipes(recipeRequest, { topK });
+    const candidates = enhanced?.candidates ?? await retrieveRecipes(recipeRequest, { topK, onPhase });
+    failureContext.phase = "generation";
     const { llmInput, ...result } = await generateRecommendation(recipeRequest, candidates, standard);
     const trace: RagTrace = {
       mode, query: enhanced?.trace.input.semanticQuery ?? buildRecipeQuery(recipeRequest), topK,
@@ -89,13 +108,15 @@ export async function POST(request: Request) {
     };
     return Response.json(response);
   } catch (error) {
+    const failure = reportFailure(failureContext.phase, error);
     if (error instanceof OpenAI.RateLimitError) {
-      return Response.json({ error: "추천 제공자의 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요." }, { status: 429 });
+      return Response.json({ error: "추천 제공자의 호출 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.", ...failure }, { status: 429 });
     }
     if (error instanceof GenerationFormatError) {
-      return Response.json({ error: "추천 응답 형식을 확인하지 못했습니다. 다시 시도해 주세요." }, { status: 502 });
+      return Response.json({ error: "추천 응답 형식을 확인하지 못했습니다. 다시 시도해 주세요.", ...failure }, { status: 502 });
     }
-    return Response.json({ error: "추천 서비스에 연결하지 못했습니다." }, { status: 503 });
+    const message = { database: "레시피 DB 조회에 실패했습니다.", embedding: "검색어 임베딩에 실패했습니다.", generation: "추천 생성에 실패했습니다." };
+    return Response.json({ error: message[failure.phase], ...failure }, { status: 503 });
   } finally {
     reservation.release();
   }

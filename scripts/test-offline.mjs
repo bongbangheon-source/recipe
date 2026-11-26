@@ -145,6 +145,9 @@ test("offline integration and boundary checks", async t => {
         assert.equal(response.status, status);
         const body = await response.text();
         assert.ok(!body.includes(key) && !body.includes(dbUrl));
+        const report = JSON.parse(body);
+        assert.match(report.requestId, /^[0-9a-f-]{36}$/);
+        assert.equal(report.phase, value === "bad-output" ? "generation" : "embedding");
       }
       scenario = "normal";
     });

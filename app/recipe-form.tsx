@@ -198,7 +198,8 @@ export default function RecipeForm() {
       });
       const data = await response.json();
       if (!response.ok) {
-        setApiError(typeof data.error === "string" ? data.error : "추천을 불러오지 못했습니다.");
+        const message = typeof data.error === "string" ? data.error : "추천을 불러오지 못했습니다.";
+        setApiError(typeof data.requestId === "string" ? `${message} (요청 ID ${data.requestId})` : message);
         return;
       }
       setResult(data);

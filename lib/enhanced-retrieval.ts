@@ -19,7 +19,9 @@ export function prepareEnhancedQuery(request: RecipeRequest, standard: StandardI
 
 export async function retrieveEnhanced(input: EnhancedQuery, options: EnhancedOptions, topK: number, scope: RetrievalScope = {}) {
   const sql = database();
+  scope.onPhase?.("embedding");
   const vector = await embedQuery(input.semanticQuery, scope.onEmbeddingUsage);
+  scope.onPhase?.("database");
   const pattern = exclusionPattern(input.excluded);
   const ids = scope.corpusIds ? JSON.stringify(scope.corpusIds) : null;
   const [result] = await sql`

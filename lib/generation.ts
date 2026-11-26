@@ -114,7 +114,7 @@ export async function generateRecommendation(
     candidates: candidates.map(recipe => ({ ...recipe, ...ingredientStatus(recipe, pantry) })),
   };
   const response = await openAI().responses.create({
-    model: process.env.OPENAI_CHAT_MODEL || "gpt-4.1-mini",
+    model: process.env.OPENAI_CHAT_MODEL?.trim() || "gpt-4.1-mini",
     store: false,
     max_output_tokens: 1800,
     instructions: [

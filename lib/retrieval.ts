@@ -11,7 +11,12 @@ export const RETRIEVAL_NOTICE =
 export type RetrievalQuery = Omit<RecipeRequest, "skill"> & { skill: string };
 
 export type RetrievedRecipe = RetrievalCandidate;
-export type RetrievalScope = { corpusIds?: number[]; onEmbeddingUsage?: (tokens: number) => void };
+export type RetrievalPhase = "database" | "embedding";
+export type RetrievalScope = {
+  corpusIds?: number[];
+  onEmbeddingUsage?: (tokens: number) => void;
+  onPhase?: (phase: RetrievalPhase) => void;
+};
 
 export function buildRecipeQuery(request: RetrievalQuery): string {
   const preferences = request.preferences.trim();
@@ -26,13 +31,15 @@ export function buildRecipeQuery(request: RetrievalQuery): string {
 
 export async function retrieveRecipes(
   request: RetrievalQuery,
-  { topK = DEFAULT_TOP_K, corpusIds, onEmbeddingUsage }: { topK?: number } & RetrievalScope = {},
+  { topK = DEFAULT_TOP_K, corpusIds, onEmbeddingUsage, onPhase }: { topK?: number } & RetrievalScope = {},
 ): Promise<RetrievedRecipe[]> {
   if (!Number.isInteger(topK) || topK < 1 || topK > MAX_TOP_K) {
     throw new RangeError(`topK must be an integer from 1 to ${MAX_TOP_K}`);
   }
   const sql = database();
+  onPhase?.("embedding");
   const vector = await embedQuery(buildRecipeQuery(request), onEmbeddingUsage);
+  onPhase?.("database");
   const scope = corpusIds ? JSON.stringify(corpusIds) : null;
   // Sorting the similarity expression keeps the search exact even if an HNSW index exists.
   const rows = await sql`
