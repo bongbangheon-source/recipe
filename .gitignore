@@ -1,0 +1,11 @@
+/.env*
+!/.env.example
+/data/raw/
+/data/processed/
+/RAW_recipes.csv
+/node_modules/
+/.next/
+/out/
+/.venv/
+__pycache__/
+*.tsbuildinfo
